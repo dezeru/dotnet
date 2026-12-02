@@ -1516,6 +1516,7 @@
   let isLoggingIn = false;
   let isSubmitting = false;
   let lastFocusLossAt = 0;
+  let lastBeaconFlushAt = 0;
   let activeFilter = "all";
 
   function isConfigured() {
@@ -1603,7 +1604,7 @@
         action: "login",
         studentName,
         accessCode
-      });
+      }, 35000);
 
       if (data.status === "feedback" && data.result) {
         state = {
@@ -1734,11 +1735,11 @@
     let lastBeatAt = Date.now();
     cloudSyncTimer = setInterval(() => {
       const now = Date.now();
-      if (hasUnsyncedChanges || now - lastBeatAt >= 30000) {
+      if (hasUnsyncedChanges || now - lastBeatAt >= 90000) {
         lastBeatAt = now;
         syncProgress(true);
       }
-    }, 15000);
+    }, 30000);
   }
 
   function startTimer() {
@@ -2058,6 +2059,9 @@
   function flushProgressBeacon(force = false) {
     if (!state || state.status !== "in_progress" || !isConfigured()) return;
     if (!force && !hasUnsyncedChanges) return;
+    const now = Date.now();
+    if (now - lastBeaconFlushAt < 2000) return;
+    lastBeaconFlushAt = now;
     try {
       const payload = JSON.stringify({
         action: "saveProgress",
@@ -2132,6 +2136,8 @@
 
   async function beginSubmission(reason) {
     if (isSubmitting || !state) return;
+    el.modal.style.display = "none";
+    toggleMap(false);
     clearAutoAdvance();
     if (timerInterval) clearInterval(timerInterval);
     if (cloudSyncTimer) clearInterval(cloudSyncTimer);
@@ -2163,7 +2169,7 @@
         tabSwitches: state.tabSwitches,
         tabEvents: state.tabEvents,
         submissionReason: state.submissionReason || "Submitted by student"
-      }, 25000);
+      }, 45000);
 
       if ((data.status !== "ok" && data.status !== "duplicate") || !data.result) {
         throw new Error(data.message || "Server did not confirm submission.");

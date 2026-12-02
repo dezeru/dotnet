@@ -1118,6 +1118,57 @@
     .ans-tag.bad { background: var(--red-tint); color: var(--red); }
     .ans-note { background: var(--navy-tint); color: var(--navy); padding: 8px 11px; border-radius: 7px; font-size: 0.83rem; margin-top: 5px; overflow-wrap: anywhere; }
 
+    .feedback-locked {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-left: 4px solid var(--navy);
+      border-radius: 12px;
+      padding: 18px 20px;
+      margin-bottom: 20px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .feedback-locked-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+
+    .lock-badge {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--navy-tint);
+      color: var(--navy);
+      border: 1px solid var(--navy-line);
+    }
+
+    .lock-count {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--ink-2);
+    }
+
+    .feedback-locked h3 {
+      margin: 0 0 6px;
+      font-size: 1rem;
+      color: var(--ink);
+    }
+
+    .feedback-locked p {
+      margin: 0 0 12px;
+      font-size: 0.88rem;
+      color: var(--ink-2);
+      line-height: 1.5;
+    }
+
     /* ==================== MODAL ==================== */
     .modal-overlay {
       position: fixed;
@@ -1242,6 +1293,7 @@
         <ul class="rules-list">
           <li>Only one (1) attempt is permitted per student.</li>
           <li>Wait for confirmation that your score was recorded before closing this window.</li>
+          <li>Correct answers &amp; item feedback unlock after all 26 students finish &mdash; sign in again later to view your review.</li>
         </ul>
         <div class="good-luck-card">
           Read each question carefully and do your best. Good luck!
@@ -1349,6 +1401,20 @@
         </div>
       </div>
 
+      <div id="feedback-locked-card" class="feedback-locked hidden">
+        <div class="feedback-locked-head">
+          <span class="lock-badge">ANSWER REVIEW LOCKED</span>
+          <span class="lock-count" id="feedback-progress-label">0 / 26 completed</span>
+        </div>
+        <h3>Correct Answers Hidden Until Class Completes</h3>
+        <p id="feedback-locked-note">
+          To keep the exam fair, detailed item feedback and correct answers remain locked until all 26 students finish. Sign in again with your access code later to view your full review.
+        </p>
+        <button type="button" id="check-feedback-btn" class="btn btn-ghost" style="height:38px; font-size:0.84rem;">
+          Check Feedback Status
+        </button>
+      </div>
+
       <div id="review-section" class="hidden">
         <div class="review-bar">
           <h2>Item Review &amp; Answer Key</h2>
@@ -1433,6 +1499,10 @@
     syncDetail: document.getElementById("sync-detail"),
     retrySubmitBtn: document.getElementById("retry-submit-btn"),
     signoutBtn: document.getElementById("signout-btn"),
+    feedbackLockedCard: document.getElementById("feedback-locked-card"),
+    feedbackProgressLabel: document.getElementById("feedback-progress-label"),
+    feedbackLockedNote: document.getElementById("feedback-locked-note"),
+    checkFeedbackBtn: document.getElementById("check-feedback-btn"),
     reviewSection: document.getElementById("review-section"),
     reviewList: document.getElementById("review-list"),
 
@@ -1512,6 +1582,11 @@
     }
   }
 
+  function showLoginAlert(message, kind = "error") {
+    el.loginError.className = "alert " + (kind === "warn" ? "alert-warn" : "alert-error");
+    el.loginError.textContent = message;
+  }
+
   // ---------------- LOGIN ----------------
   async function handleLogin(e) {
     e.preventDefault();
@@ -1522,18 +1597,15 @@
     const accessCode = el.studentPin.value.trim();
 
     if (!studentName) {
-      el.loginError.textContent = "Please select your name from the roster.";
-      el.loginError.classList.remove("hidden");
+      showLoginAlert("Please select your name from the roster.", "error");
       return;
     }
     if (!accessCode) {
-      el.loginError.textContent = "Please enter your personal access code.";
-      el.loginError.classList.remove("hidden");
+      showLoginAlert("Please enter your personal access code.", "error");
       return;
     }
     if (!el.honorPledge.checked) {
-      el.loginError.textContent = "Please check the honor pledge to proceed.";
-      el.loginError.classList.remove("hidden");
+      showLoginAlert("Please check the honor pledge to proceed.", "error");
       return;
     }
 
@@ -1548,11 +1620,37 @@
         accessCode
       });
 
+      if (data.status === "feedback" && data.result) {
+        state = {
+          attemptId: data.result.attemptId || "",
+          status: "submitted",
+          studentName: data.result.studentName || studentName,
+          accessCode,
+          section: data.result.section || "Grade 12 - ICT Resourceful",
+          questions: [],
+          answers: {},
+          flagged: [],
+          currentIndex: 0,
+          endTime: 0,
+          tabSwitches: Number(data.result.tabSwitches) || 0,
+          tabEvents: [],
+          submissionReason: data.result.submissionReason || "Submitted by student",
+          submittedConfirmed: true,
+          serverResult: data.result
+        };
+        saveLocal();
+        enterResultScreen();
+        renderConfirmed(data.result, "feedback");
+        return;
+      }
+
       if (data.status === "duplicate") {
         const rec = data.recordedScore;
-        const extra = rec ? ` Score: ${rec.earnedPoints} / ${rec.totalPoints} (${rec.percentage}%).` : "";
-        el.loginError.textContent = (data.message || "Already submitted.") + extra;
-        el.loginError.classList.remove("hidden");
+        const scorePart = rec ? `Recorded Score: ${rec.earnedPoints} / ${rec.totalPoints} (${rec.percentage}%). ` : "";
+        const progPart = (typeof data.submittedCount === "number" && typeof data.totalStudents === "number")
+          ? `Answer feedback unlocks after all ${data.totalStudents} students finish (${data.submittedCount}/${data.totalStudents} completed).`
+          : (data.message || "Already submitted.");
+        showLoginAlert(`Already Submitted — ${scorePart}${progPart}`, "warn");
         return;
       }
 
@@ -1585,8 +1683,7 @@
       saveLocal();
       launchExam();
     } catch (err) {
-      el.loginError.textContent = err.message || "Login failed. Please try again.";
-      el.loginError.classList.remove("hidden");
+      showLoginAlert(err.message || "Login failed. Please try again.", "error");
     } finally {
       isLoggingIn = false;
       el.startBtn.disabled = false;
@@ -2039,9 +2136,11 @@
 
       state.status = "submitted";
       state.submittedConfirmed = true;
+      state.questions = [];
+      state.answers = {};
       state.serverResult = data.result;
       saveLocal();
-      renderConfirmed(data.result, data.status === "duplicate");
+      renderConfirmed(data.result, data.status === "duplicate" ? "duplicate" : "ok");
     } catch (err) {
       setSyncState(
         "failed",
@@ -2074,17 +2173,18 @@
     el.statReason.textContent = state.submissionReason || "Submitted";
 
     if (state.submittedConfirmed && state.serverResult) {
-      renderConfirmed(state.serverResult, false);
+      renderConfirmed(state.serverResult, state.serverResult.feedbackUnlocked ? "feedback" : "ok");
     } else {
       el.resultScoreBig.textContent = "-- / 60";
       el.resultScorePct.textContent = "Verifying...";
       el.statCorrect.textContent = "-- / 60";
       el.statTime.textContent = "--";
+      el.feedbackLockedCard.classList.add("hidden");
       el.reviewSection.classList.add("hidden");
     }
   }
 
-  function renderConfirmed(res, wasDup) {
+  function renderConfirmed(res, mode) {
     el.resultScoreBig.textContent = `${res.earnedPoints} / ${res.totalPoints}`;
     el.resultScorePct.textContent = `${res.percentage}% \u2022 ${res.passed ? "PASSED" : "BELOW PASSING (45 PTS)"}`;
     el.statCorrect.textContent = `${res.correctCount} / ${res.totalQuestions}`;
@@ -2094,15 +2194,70 @@
     el.statReason.textContent = res.submissionReason;
 
     const timeStr = res.recordedAt ? new Date(res.recordedAt).toLocaleTimeString() : "";
-    if (wasDup) {
+    if (mode === "feedback") {
+      setSyncState("confirmed", "Feedback Unlocked", `All students have completed the exam. Reviewing recorded attempt from ${timeStr || "submission"}.`);
+      el.submissionStamp.textContent = "FEEDBACK UNLOCKED";
+    } else if (mode === true || mode === "duplicate") {
       setSyncState("duplicate", "Prior Submission Found", `Score ${res.earnedPoints} / ${res.totalPoints} (${res.percentage}%) was already recorded.`);
     } else {
       setSyncState("confirmed", "Score Submitted & Recorded", `Confirmed recorded in Google Sheets at ${timeStr}. Your score: ${res.earnedPoints} / ${res.totalPoints} (${res.percentage}%).`);
     }
 
-    if (res.showFeedback && Array.isArray(res.breakdown) && res.breakdown.length > 0) {
+    const canShowFeedback = Boolean(res.feedbackUnlocked && res.showFeedback && Array.isArray(res.breakdown) && res.breakdown.length > 0);
+    if (canShowFeedback) {
+      el.feedbackLockedCard.classList.add("hidden");
       el.reviewSection.classList.remove("hidden");
       renderReview(res.breakdown, Boolean(res.showCorrectAnswers));
+    } else {
+      el.reviewList.innerHTML = "";
+      el.reviewSection.classList.add("hidden");
+      el.feedbackLockedCard.classList.remove("hidden");
+      const done = typeof res.submittedCount === "number" ? res.submittedCount : 1;
+      const total = typeof res.totalStudents === "number" ? res.totalStudents : 26;
+      el.feedbackProgressLabel.textContent = `${done} / ${total} completed`;
+      el.feedbackLockedNote.textContent = `To keep the exam fair, detailed item feedback and correct answers remain locked until all ${total} students finish. Sign in again with your access code later to view your full review.`;
+    }
+  }
+
+  async function checkFeedbackStatus(silent = false) {
+    if (!state || !state.studentName || !state.accessCode) return;
+    const btn = el.checkFeedbackBtn;
+    if (!silent) {
+      btn.disabled = true;
+      btn.textContent = "Checking...";
+    }
+    try {
+      const data = await postBackend({
+        action: "login",
+        studentName: state.studentName,
+        accessCode: state.accessCode
+      }, 15000);
+
+      if (data.status === "feedback" && data.result) {
+        state.serverResult = data.result;
+        saveLocal();
+        renderConfirmed(data.result, "feedback");
+        return;
+      }
+
+      if (data.status === "duplicate" && typeof data.submittedCount === "number") {
+        state.serverResult.submittedCount = data.submittedCount;
+        state.serverResult.totalStudents = data.totalStudents || 26;
+        saveLocal();
+        el.feedbackProgressLabel.textContent = `${state.serverResult.submittedCount} / ${state.serverResult.totalStudents} completed`;
+        if (!silent) {
+          el.feedbackLockedNote.textContent = `Still waiting on remaining students (${state.serverResult.submittedCount} of ${state.serverResult.totalStudents} completed). Please check again once everyone finishes.`;
+        }
+      }
+    } catch (err) {
+      if (!silent) {
+        el.feedbackLockedNote.textContent = `Could not check status right now (${err.message}). Try again shortly.`;
+      }
+    } finally {
+      if (!silent) {
+        btn.disabled = false;
+        btn.textContent = "Check Feedback Status";
+      }
     }
   }
 
@@ -2208,6 +2363,7 @@
   el.closeMapBtn.addEventListener("click", () => toggleMap(false));
   el.drawerBackdrop.addEventListener("click", () => toggleMap(false));
   el.retrySubmitBtn.addEventListener("click", sendSubmission);
+  el.checkFeedbackBtn.addEventListener("click", () => checkFeedbackStatus(false));
   el.signoutBtn.addEventListener("click", () => {
     try { localStorage.removeItem(STORAGE_KEY); } catch {}
     state = null;
@@ -2246,6 +2402,9 @@
     if (saved && saved.status === "submitted" && saved.submittedConfirmed && saved.serverResult) {
       state = saved;
       enterResultScreen();
+      if (!saved.serverResult.feedbackUnlocked && saved.accessCode) {
+        checkFeedbackStatus(true);
+      }
       return;
     }
     showScreen("start");

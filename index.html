@@ -162,7 +162,6 @@
     .login-surface {
       background: var(--surface);
       border: 1px solid var(--line);
-      border-top: 3px solid var(--navy);
       border-radius: 14px;
       padding: 22px 20px;
       box-shadow: var(--shadow-md);
@@ -911,7 +910,6 @@
     .score-panel {
       background: var(--surface);
       border: 1px solid var(--line);
-      border-top: 4px solid var(--navy);
       border-radius: 14px;
       padding: 22px 20px;
       box-shadow: var(--shadow-md);
@@ -1081,16 +1079,12 @@
     .review-item {
       background: var(--surface);
       border: 1px solid var(--line);
-      border-left: 4px solid var(--line-strong);
-      border-radius: 10px;
-      padding: 15px 16px;
+      border-radius: 12px;
+      padding: 16px 18px;
       margin-bottom: 10px;
       font-size: 0.9rem;
       box-shadow: var(--shadow-sm);
     }
-
-    .review-item.ok { border-left-color: var(--green); }
-    .review-item.bad { border-left-color: var(--red); }
 
     .review-item-head {
       display: flex;
@@ -1121,7 +1115,6 @@
     .feedback-locked {
       background: var(--surface);
       border: 1px solid var(--line);
-      border-left: 4px solid var(--navy);
       border-radius: 12px;
       padding: 18px 20px;
       margin-bottom: 20px;
@@ -1531,20 +1524,20 @@
   function saveLocal() {
     if (!state) return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       const d = new Date();
       const hh = String(d.getHours()).padStart(2, "0");
       const mm = String(d.getMinutes()).padStart(2, "0");
       el.saveLabel.textContent = `Saved ${hh}:${mm}`;
       el.cloudSaveBtn.classList.remove("saving");
     } catch (e) {
-      console.warn("Local save failed:", e);
+      console.warn("Session save failed:", e);
     }
   }
 
   function loadLocal() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = sessionStorage.getItem(STORAGE_KEY);
       return raw ? JSON.parse(raw) : null;
     } catch {
       return null;
@@ -2065,10 +2058,38 @@
     markChanged();
   }
 
+  function flushProgressBeacon() {
+    if (!state || state.status !== "in_progress" || !hasUnsyncedChanges || !isConfigured()) return;
+    if (typeof navigator.sendBeacon !== "function") return;
+    try {
+      const payload = JSON.stringify({
+        action: "saveProgress",
+        attemptId: state.attemptId,
+        studentName: state.studentName,
+        accessCode: state.accessCode,
+        answers: state.answers,
+        flagged: state.flagged,
+        currentIndex: state.currentIndex,
+        tabSwitches: state.tabSwitches,
+        tabEvents: state.tabEvents
+      });
+      navigator.sendBeacon(SCRIPT_URL, new Blob([payload], { type: "text/plain;charset=utf-8" }));
+      hasUnsyncedChanges = false;
+    } catch {
+      // Ignore beacon errors
+    }
+  }
+
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") recordFocusLoss("visibility_hidden");
+    if (document.visibilityState === "hidden") {
+      recordFocusLoss("visibility_hidden");
+      flushProgressBeacon();
+    }
   });
-  window.addEventListener("pagehide", () => recordFocusLoss("pagehide"));
+  window.addEventListener("pagehide", () => {
+    recordFocusLoss("pagehide");
+    flushProgressBeacon();
+  });
   window.addEventListener("blur", () => recordFocusLoss("blur"));
 
   // ---------------- CONFIRM & STRICT SUBMISSION ----------------
@@ -2268,6 +2289,16 @@
       if (activeFilter === "incorrect") return !b.isCorrect;
       return true;
     });
+    if (filtered.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "review-item";
+      empty.style.color = "var(--ink-2)";
+      empty.textContent = activeFilter === "incorrect"
+        ? "No incorrect items — perfect score!"
+        : "No items match this filter.";
+      el.reviewList.appendChild(empty);
+      return;
+    }
     filtered.forEach((b) => {
       const card = document.createElement("div");
       card.className = "review-item " + (b.isCorrect ? "ok" : "bad");
@@ -2365,7 +2396,10 @@
   el.retrySubmitBtn.addEventListener("click", sendSubmission);
   el.checkFeedbackBtn.addEventListener("click", () => checkFeedbackStatus(false));
   el.signoutBtn.addEventListener("click", () => {
-    try { localStorage.removeItem(STORAGE_KEY); } catch {}
+    try {
+      sessionStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(STORAGE_KEY);
+    } catch {}
     state = null;
     el.studentPin.value = "";
     el.honorPledge.checked = false;
@@ -2385,6 +2419,7 @@
   });
 
   function boot() {
+    try { localStorage.removeItem(STORAGE_KEY); } catch {}
     el.setupWarning.classList.toggle("hidden", isConfigured());
 
     const saved = loadLocal();

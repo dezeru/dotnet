@@ -65,6 +65,7 @@
       font-family: var(--font-sans);
       line-height: 1.5;
       overflow-x: hidden;
+      overscroll-behavior-y: contain;
       -webkit-font-smoothing: antialiased;
     }
 
@@ -1521,27 +1522,18 @@
     return SCRIPT_URL && !SCRIPT_URL.includes("PASTE_YOUR_APPS_SCRIPT_URL_HERE");
   }
 
-  function saveLocal() {
-    if (!state) return;
-    try {
-      sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      const d = new Date();
-      const hh = String(d.getHours()).padStart(2, "0");
-      const mm = String(d.getMinutes()).padStart(2, "0");
-      el.saveLabel.textContent = `Saved ${hh}:${mm}`;
-      el.cloudSaveBtn.classList.remove("saving");
-    } catch (e) {
-      console.warn("Session save failed:", e);
-    }
+  function clearStoredState() {
+    try { localStorage.removeItem(STORAGE_KEY); } catch {}
+    try { sessionStorage.removeItem(STORAGE_KEY); } catch {}
   }
 
-  function loadLocal() {
-    try {
-      const raw = sessionStorage.getItem(STORAGE_KEY);
-      return raw ? JSON.parse(raw) : null;
-    } catch {
-      return null;
-    }
+  function saveLocal() {
+    if (!state) return;
+    const d = new Date();
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mm = String(d.getMinutes()).padStart(2, "0");
+    el.saveLabel.textContent = hasUnsyncedChanges ? `Pending ${hh}:${mm}` : `Ready ${hh}:${mm}`;
+    el.cloudSaveBtn.classList.remove("saving");
   }
 
   function showScreen(name) {
@@ -1739,8 +1731,13 @@
     startTimer();
 
     if (cloudSyncTimer) clearInterval(cloudSyncTimer);
+    let lastBeatAt = Date.now();
     cloudSyncTimer = setInterval(() => {
-      if (hasUnsyncedChanges) syncProgress(false);
+      const now = Date.now();
+      if (hasUnsyncedChanges || now - lastBeatAt >= 30000) {
+        lastBeatAt = now;
+        syncProgress(true);
+      }
     }, 15000);
   }
 
@@ -2058,9 +2055,9 @@
     markChanged();
   }
 
-  function flushProgressBeacon() {
-    if (!state || state.status !== "in_progress" || !hasUnsyncedChanges || !isConfigured()) return;
-    if (typeof navigator.sendBeacon !== "function") return;
+  function flushProgressBeacon(force = false) {
+    if (!state || state.status !== "in_progress" || !isConfigured()) return;
+    if (!force && !hasUnsyncedChanges) return;
     try {
       const payload = JSON.stringify({
         action: "saveProgress",
@@ -2073,8 +2070,17 @@
         tabSwitches: state.tabSwitches,
         tabEvents: state.tabEvents
       });
-      navigator.sendBeacon(SCRIPT_URL, new Blob([payload], { type: "text/plain;charset=utf-8" }));
       hasUnsyncedChanges = false;
+      fetch(SCRIPT_URL, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: payload,
+        keepalive: true
+      }).catch(() => {
+        if (typeof navigator.sendBeacon === "function") {
+          navigator.sendBeacon(SCRIPT_URL, new Blob([payload], { type: "text/plain;charset=utf-8" }));
+        }
+      });
     } catch {
       // Ignore beacon errors
     }
@@ -2083,12 +2089,20 @@
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") {
       recordFocusLoss("visibility_hidden");
-      flushProgressBeacon();
+      flushProgressBeacon(false);
     }
   });
   window.addEventListener("pagehide", () => {
     recordFocusLoss("pagehide");
-    flushProgressBeacon();
+    flushProgressBeacon(true);
+    clearStoredState();
+  });
+  window.addEventListener("beforeunload", (e) => {
+    if (state && state.status === "in_progress") {
+      flushProgressBeacon(true);
+      e.preventDefault();
+      e.returnValue = "";
+    }
   });
   window.addEventListener("blur", () => recordFocusLoss("blur"));
 
@@ -2396,10 +2410,7 @@
   el.retrySubmitBtn.addEventListener("click", sendSubmission);
   el.checkFeedbackBtn.addEventListener("click", () => checkFeedbackStatus(false));
   el.signoutBtn.addEventListener("click", () => {
-    try {
-      sessionStorage.removeItem(STORAGE_KEY);
-      localStorage.removeItem(STORAGE_KEY);
-    } catch {}
+    clearStoredState();
     state = null;
     el.studentPin.value = "";
     el.honorPledge.checked = false;
@@ -2419,29 +2430,8 @@
   });
 
   function boot() {
-    try { localStorage.removeItem(STORAGE_KEY); } catch {}
+    clearStoredState();
     el.setupWarning.classList.toggle("hidden", isConfigured());
-
-    const saved = loadLocal();
-    if (saved && saved.status === "in_progress" && Array.isArray(saved.questions) && saved.questions.length > 0) {
-      state = saved;
-      launchExam();
-      return;
-    }
-    if (saved && saved.status === "pending_submit") {
-      state = saved;
-      enterResultScreen();
-      sendSubmission();
-      return;
-    }
-    if (saved && saved.status === "submitted" && saved.submittedConfirmed && saved.serverResult) {
-      state = saved;
-      enterResultScreen();
-      if (!saved.serverResult.feedbackUnlocked && saved.accessCode) {
-        checkFeedbackStatus(true);
-      }
-      return;
-    }
     showScreen("start");
   }
 
